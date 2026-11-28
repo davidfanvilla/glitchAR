@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AdaptiveFilter, visiblePoint } from '../tracking.js';
+import { AdaptiveFilter, visiblePoint, matchHands } from '../tracking.js';
 import { BodyOverlay } from '../body.js';
 import * as THREE from '../lib/three.module.min.js';
 
@@ -47,4 +47,12 @@ test('Neck requires both a face and shoulders; disabling layers hides meshes',()
   body.update(fixture(),100,1.5,face);body.apply(settings,mats,new THREE.Matrix4(),null,face,100);assert.equal(body.neck.visible,true);
   body.apply({...settings,layers:{...settings.layers,skull:false}},mats,new THREE.Matrix4(),null,face,100);assert.equal(body.cervical[0].visible,false);
   body.update(null,116,1.5,face);body.apply(settings,mats,new THREE.Matrix4(),null,face,116);assert.equal(body.neck.visible,false);
+});
+
+test('Hand identity follows wrists when detector order and handedness change',()=>{
+  const slots=[{has:true,uv:[{x:0.25,y:0.5}],label:'Left'},{has:true,uv:[{x:0.75,y:0.5}],label:'Right'}];
+  const detected=(x,label)=>({lm:[{x,y:0.5}],label,confidence:0.95});
+  assert.deepEqual(matchHands([],slots,1),[]);
+  assert.deepEqual(matchHands([detected(0.74,'Left'),detected(0.26,'Right')],slots,1),[1,0]);
+  assert.deepEqual(matchHands([detected(0.72,'Left')],slots,1),[1]);
 });

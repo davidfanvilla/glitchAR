@@ -3,7 +3,7 @@
 // Everything runs on the device. Nothing is uploaded.
 
 import * as THREE from './lib/three.module.min.js';
-import { AdaptiveFilter, smoothAlpha } from './tracking.js';
+import { AdaptiveFilter, smoothAlpha, matchHands } from './tracking.js?v=atlas2';
 import { BodyOverlay } from './body.js';
 import { FaceLandmarker, HandLandmarker, PoseLandmarker } from './lib/vision_bundle.mjs';
 
@@ -75,9 +75,31 @@ const sceneMain = new THREE.Scene();
 const sceneOut = new THREE.Scene();
 const orthoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
 
+// Estimate local concavity once from the indexed surface, in model space.
+function addCavityAttribute(geometry) {
+  const pos=geometry.attributes.position, n=geometry.attributes.normal;
+  const cavity=new Float32Array(pos.count), count=new Uint16Array(pos.count);
+  const indices=geometry.index.array;
+  for(let k=0;k<indices.length;k+=3) {
+    for(let corner=0;corner<3;corner++) {
+      const i=indices[k+corner], j=indices[k+(corner+1)%3];
+      const x=pos.getX(j)-pos.getX(i), y=pos.getY(j)-pos.getY(i), z=pos.getZ(j)-pos.getZ(i);
+      const length=Math.hypot(x,y,z);
+      if(length>0.000001) {
+        cavity[i]+=(x*n.getX(i)+y*n.getY(i)+z*n.getZ(i))/length;
+        count[i]++;
+      }
+    }
+  }
+  for(let i=0;i<cavity.length;i++) cavity[i]=clamp(3*cavity[i]/Math.max(1,count[i]),0,1);
+  geometry.setAttribute('cavity',new THREE.BufferAttribute(cavity,1));
+}
+
 const VERT = /* glsl */`
+  attribute float cavity; varying float vCavity;
   varying vec3 vN; varying vec3 vV; varying vec3 vP;
   void main(){
+    vCavity = cavity;
     vP = position;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     vN = normalMatrix * normal;
@@ -93,12 +115,14 @@ const FRAG_XRAY = /* glsl */`
     float ndv = abs(dot(normalize(vN), normalize(vV)));
     float f = 1.0 - ndv;
     float i = 0.018 + 0.982 * pow(f, 3.0);
+    i *= 0.82 + 0.26 * abs(dot(normalize(vN), normalize(vec3(-0.4,0.65,0.7))));
     gl_FragColor = vec4(uColor * i * uGain, 0.0);
   }`;
 
 // Solid: simple lit surface, written premultiplied so the whole model can be faded as one.
 const FRAG_SOLID = /* glsl */`
   uniform vec3 uColor; uniform float uAlpha; uniform float uBright;
+  uniform float uTissue; uniform vec4 uGaze; varying float vCavity;
   uniform vec3 uEyeL; uniform vec3 uEyeR; uniform float uIris;
   varying vec3 vN; varying vec3 vV; varying vec3 vP;
   void main(){
@@ -108,9 +132,19 @@ const FRAG_SOLID = /* glsl */`
     float d = max(dot(n, L), 0.0);
     float ndv = max(dot(n, v), 0.0);
     vec3 base = uColor;
+    float gloss=0.08, exponent=22.0;
+    if(uTissue<0.5) {
+      base *= mix(vec3(1.0),vec3(0.78,0.69,0.54),vCavity);
+    } else if(uTissue<1.5) {
+      float phase=dot(vP,vec3(1.45,0.62,0.13))+1.8*sin(vP.z*0.13);
+      float fibers=sin(phase)*(1.0-smoothstep(0.4,2.0,fwidth(phase)));
+      base*=1.0+0.075*fibers;
+      gloss=0.14; exponent=34.0;
+    } else {gloss=0.19; exponent=42.0;}
     if (uIris > 0.5) {
       vec3 c = vP.x > 0.0 ? uEyeL : uEyeR;
       vec3 e = vP - c;
+      e.xz -= vP.x>0.0 ? uGaze.xy : uGaze.zw;
       float r = length(e.xz);
       if (e.y < 0.0) base = mix(vec3(0.03), mix(vec3(0.32, 0.2, 0.12), base, smoothstep(6.0, 6.6, r)), smoothstep(2.4, 2.9, r));
     }
@@ -118,7 +152,9 @@ const FRAG_SOLID = /* glsl */`
     float rim = pow(1.0 - ndv, 3.0);
     vec3 col = base * (0.22 + 0.58 * d + 0.16 * fill + 0.18 * ndv);
     col += vec3(0.07, 0.10, 0.14) * rim;
-    col += 0.10 * pow(max(dot(reflect(-L, n), v), 0.0), 22.0);
+    col *= 1.0 - vCavity*0.42;
+    col += gloss * pow(max(dot(n,normalize(L+v)),0.0),exponent);
+    if(uIris>0.5) col += vec3(0.65)*pow(max(dot(n,normalize(L+v)),0.0),150.0);
     col *= uBright;
     gl_FragColor = vec4(col * uAlpha, uAlpha);
   }`;
@@ -181,10 +217,13 @@ function makeMaterials(meta) {
       uniforms: {
         uColor: { value: new THREE.Color().fromArray(st.solid) }, uAlpha: { value: 1 }, uBright: { value: 1 },
         uEyeL: { value: new THREE.Vector3().fromArray(meta.eyeL) }, uEyeR: { value: new THREE.Vector3().fromArray(meta.eyeR) },
+        uTissue: {value:layer==='muscles'?1:layer==='brain'||layer==='eyes'?2:0},
+        uGaze: {value:new THREE.Vector4()},
         uIris: { value: layer === 'eyes' ? 1 : 0 },
       },
       side: THREE.DoubleSide, blending: THREE.NoBlending, depthTest: true, depthWrite: true,
     });
+    solid.defaultAttributeValues.cavity = [0];
     mats[layer] = { xray, solid };
   }
 }
@@ -240,6 +279,7 @@ async function loadAnatomy() {
     g.setAttribute('position', new THREE.BufferAttribute(p, 3));
     g.setIndex(new THREE.BufferAttribute(idx, 1));
     g.computeVertexNormals();
+    addCavityAttribute(g);
     if (m.name === 'skin') {
       const mesh = new THREE.Mesh(g, fillMat); mesh.frustumCulled = false; headFill.add(mesh);
     } else {
@@ -257,9 +297,26 @@ async function loadAnatomy() {
 
 const bodyOverlay = new BodyOverlay(sceneMain, FOCAL);
 const handsGroup = new THREE.Group(); sceneMain.add(handsGroup);
-const BONE_PROFILE = [[0, 0], [0.62, 0.0], [0.95, 0.035], [1.0, 0.09], [0.86, 0.16], [0.6, 0.27], [0.5, 0.42], [0.5, 0.6], [0.58, 0.76], [0.8, 0.88], [0.86, 0.94], [0.7, 0.99], [0, 1.0]];
-const boneGeo = new THREE.LatheGeometry(BONE_PROFILE.map(([r, y]) => new THREE.Vector2(r, y)), 12);
-const carpalGeo = new THREE.SphereGeometry(1, 10, 8);
+let handAtlas;
+async function loadHandAtlas() {
+  const response = await fetch(here('./assets/hand-atlas.json'));
+  if (!response.ok) throw new Error('No se pudo cargar la anatomía de las manos.');
+  handAtlas = await response.json();
+  function geometry(part) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position',new THREE.Float32BufferAttribute(part.p,3));
+    g.setIndex(part.f);
+    g.computeVertexNormals();
+    addCavityAttribute(g);
+    return g;
+  }
+  for(const [key,parts] of Object.entries(handAtlas)) {
+    parts.forEach((part,index) => {
+      const g = geometry(part);
+      for(const slot of handSlots) slot[key][index].geometry = g;
+    });
+  }
+}
 // [from, to, knuckle radius as a fraction of palm length]; 'C' = carpal end of the metacarpal
 const HAND_BONES = [[1, 2, 0.085], [2, 3, 0.078], [3, 4, 0.066]];
 for (const b of [5, 9, 13, 17]) {
@@ -271,10 +328,10 @@ const HAND_LINKS = [[0, 1], [1, 2], [2, 3], [3, 4], [0, 5], [5, 6], [6, 7], [7, 
 
 const handSlots = [0, 1].map(() => {
   const g = new THREE.Group(); g.visible = false; handsGroup.add(g);
-  const bones = HAND_BONES.map(() => { const m = new THREE.Mesh(boneGeo, null); m.matrixAutoUpdate = false; m.frustumCulled = false; g.add(m); return m; });
-  const carpals = CARPALS.map(() => { const m = new THREE.Mesh(carpalGeo, null); m.matrixAutoUpdate = false; m.frustumCulled = false; g.add(m); return m; });
+  const bones = HAND_BONES.map(() => { const m = new THREE.Mesh(undefined, null); m.matrixAutoUpdate = false; m.frustumCulled = false; g.add(m); return m; });
+  const carpals = CARPALS.map(() => { const m = new THREE.Mesh(undefined, null); m.matrixAutoUpdate = false; m.frustumCulled = false; g.add(m); return m; });
   layerMeshes.hands.push(...bones, ...carpals);
-  return { group: g, bones, carpals, pts: Array.from({ length: 21 }, () => new THREE.Vector3()), uv: [], has: false, seen: 0, label: '', anchors: {}, filters: Array.from({length:21}, () => Array.from({length:3}, () => new AdaptiveFilter(2.8,0.12))) };
+  return { group: g, bones, carpals, pts: Array.from({ length: 21 }, () => new THREE.Vector3()), uv: [], has: false, seen: 0, label: '', anchors: {}, filters: Array.from({length:21}, () => [new AdaptiveFilter(4,75),new AdaptiveFilter(4,75),new AdaptiveFilter(2.5,0.12)]) };
 });
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _x = new THREE.Vector3(), _y = new THREE.Vector3(), _z = new THREE.Vector3(), _n = new THREE.Vector3(), _u = new THREE.Vector3(), _s = new THREE.Vector3(), _o = new THREE.Vector3();
@@ -284,9 +341,9 @@ function placeBone(mesh, a, b, r, normal) {
   mesh.visible = true; _y.divideScalar(len);
   _x.crossVectors(_y, normal); if (_x.lengthSq() < 1e-6) _x.set(1, 0, 0); _x.normalize();
   _z.crossVectors(_x, _y);
-  const gap = len * 0.045, L = len - gap * 2;
+  const gap = len * 0.017, L = len - gap * 2;
   _o.copy(a).addScaledVector(_y, gap);
-  mesh.matrix.makeBasis(_x.clone().multiplyScalar(r), _y.clone().multiplyScalar(L), _z.clone().multiplyScalar(r * 0.84)).setPosition(_o);
+  mesh.matrix.makeBasis(_x.clone().multiplyScalar(r), _y.clone().multiplyScalar(L), _z.clone().multiplyScalar(r)).setPosition(_o);
 }
 
 // Lift the 2D hand landmarks into camera space. Depth comes from the hand's real size (world landmarks, metres).
@@ -312,21 +369,26 @@ function handTo3D(lm, wlm, out, aspect) {
 const _tmpPts = Array.from({ length: 21 }, () => new THREE.Vector3());
 function updateHands(res, now, aspect) {
   const used = [false, false];
-  const n = res ? res.landmarks.length : 0;
-  for (let h = 0; h < n; h++) {
-    const label = res.handedness?.[h]?.[0]?.categoryName || '';
-    let slot = label === 'Left' ? 0 : 1;
-    if (used[slot]) slot = 1 - slot;
-    if (used[slot]) continue;
-    if (!handTo3D(res.landmarks[h], res.worldLandmarks[h], _tmpPts, aspect)) continue;
+  const detections = (res?.landmarks || []).map((lm,i) => ({
+    lm, world:res.worldLandmarks[i], label:res.handedness?.[i]?.[0]?.categoryName || '',
+    confidence:res.handedness?.[i]?.[0]?.score ?? 0
+  }));
+  const order = matchHands(detections,handSlots,aspect);
+  for (const [h, detection] of detections.entries()) {
+    const slot=order[h], {lm,world,label}=detection;
+    if (!world || !handTo3D(lm,world,_tmpPts,aspect)) continue;
     used[slot] = true;
     const H = handSlots[slot];
-    const fresh = !H.has || now - H.seen > 400;
-    for (let i = 0; i < 21; i++) {
-      if (fresh) H.filters[i].forEach(f => f.reset());
-      H.pts[i].set(..._tmpPts[i].toArray().map((v,k) => H.filters[i][k].next(v,now)));
+    const fresh = !H.has || now-H.seen>300 || Math.hypot((lm[0].x-H.uv[0].x)*aspect,lm[0].y-H.uv[0].y)>0.35;
+    for (let i=0;i<21;i++) {
+      const [fx,fy,fz] = H.filters[i];
+      if (fresh) H.filters[i].forEach(filter=>filter.reset());
+      // Filter screen position independently so changes in inferred depth cannot pull a fingertip sideways.
+      const z = fz.next(-_tmpPts[i].z,now);
+      const x = fx.next(lm[i].x,now), y = fy.next(lm[i].y,now);
+      H.pts[i].set((2*x-1)*aspect*z/FOCAL,(1-2*y)*z/FOCAL,-z);
     }
-    H.uv = res.landmarks[h]; H.has = true; H.seen = now; H.label = label;
+    H.uv = res.landmarks[h]; H.has = true; H.seen = now; if(fresh || !H.label) H.label=label;
     layoutHand(H);
   }
   for (const H of handSlots) {
@@ -340,16 +402,25 @@ function layoutHand(H) {
   _u.subVectors(P[9], P[0]); const palm = _u.length(); if (palm < 1e-3) return; _u.divideScalar(palm);
   _s.subVectors(P[5], P[17]); _s.addScaledVector(_u, -_s.dot(_u)).normalize();
   _n.crossVectors(_u, _s).normalize();
-  HAND_BONES.forEach(([from, to, k], i) => {
-    if (from === 'C') _a.lerpVectors(P[0], P[to], 0.3); else _a.copy(P[from]);
+  // The atlas axes point toward the thumb, along the palm and through its thickness.
+  const atlasNormal = _n.clone().negate();
+  const depthSign = H.label==='Left' ? 1 : -1; // detector assumes a mirrored selfie input
+  HAND_BONES.forEach(([from,to],i)=>{
+    const mesh=H.bones[i], part=handAtlas.bones[i];
+    if(from==='C') {
+      const [x,y,z]=part.base;
+      _a.copy(P[0]).addScaledVector(_s,x*palm).addScaledVector(_u,y*palm).addScaledVector(atlasNormal,z*palm*depthSign);
+    } else _a.copy(P[from]);
     _b.copy(P[to]);
-    placeBone(H.bones[i], _a, _b, k * palm * (from === 1 ? 1.1 : 1), _n);
+    if([4,8,12,16,20].includes(to)) _b.lerp(_a,0.12); // soft tissue beyond the distal tuft
+    placeBone(mesh,_a,_b,palm*0.85,atlasNormal);
+    mesh.matrix.scale(_o.set(1,1,depthSign));
+    mesh.matrixWorldNeedsUpdate=true;
   });
-  CARPALS.forEach(([sx, uy], i) => {
-    _o.copy(P[0]).addScaledVector(_s, sx * palm).addScaledVector(_u, uy * palm);
-    const r = palm * 0.062;
-    H.carpals[i].matrix.makeBasis(_s.clone().multiplyScalar(r * 1.05), _u.clone().multiplyScalar(r * 0.92), _n.clone().multiplyScalar(r * 0.8)).setPosition(_o);
-  });
+  for(const mesh of H.carpals) {
+    mesh.matrix.makeBasis(_x.copy(_s).multiplyScalar(palm),_y.copy(_u).multiplyScalar(palm),_z.copy(atlasNormal).multiplyScalar(palm*depthSign)).setPosition(P[0]);
+    mesh.matrixWorldNeedsUpdate=true;
+  }
   H.anchors = {
     'Falange distal': new THREE.Vector3().lerpVectors(P[7], P[8], 0.5),
     'Falange media': new THREE.Vector3().lerpVectors(P[6], P[7], 0.5),
@@ -365,6 +436,7 @@ function layoutHand(H) {
 
 const positionFilters = Array.from({length:3}, () => new AdaptiveFilter(2.5,0.12));
 const scaleFilters = Array.from({length:3}, () => new AdaptiveFilter(2,0.1));
+const _gaze = new THREE.Vector4();
 const jawFilter = new AdaptiveFilter(4,2);
 const pose = { scale: new THREE.Vector3(1,1,1), pos: new THREE.Vector3(), quat: new THREE.Quaternion(), has: false, seen: 0, jaw: 0, lm: null, t: 0 };
 const _m = new THREE.Matrix4(), _m2 = new THREE.Matrix4(), _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _sc = new THREE.Vector3();
@@ -375,7 +447,7 @@ function updatePose(res, now) {
   _m.fromArray(mats4[0].data); _m.decompose(_p, _q, _sc);
   const dt = Math.max(1, now - pose.t) / 1000;
   const fresh = !pose.has || now - pose.seen > 300;
-  if (fresh) { positionFilters.forEach(f=>f.reset()); scaleFilters.forEach(f=>f.reset()); jawFilter.reset(); pose.quat.copy(_q); }
+  if (fresh) { positionFilters.forEach(f=>f.reset()); scaleFilters.forEach(f=>f.reset()); jawFilter.reset(); alignmentFilters.forEach(f=>f.reset()); pose.quat.copy(_q); }
   pose.pos.set(..._p.toArray().map((v,i)=>positionFilters[i].next(v,now)));
   pose.scale.set(..._sc.toArray().map((v,i)=>scaleFilters[i].next(v,now)));
   const angularSpeed = pose.quat.angleTo(_q) / dt;
@@ -383,12 +455,26 @@ function updatePose(res, now) {
   let j = 0;
   const cats = res.faceBlendshapes?.[0]?.categories;
   if (cats) for (const c of cats) if (c.categoryName === 'jawOpen') { j = c.score; break; }
-  pose.jaw = jawFilter.next(j,now);
+  const landmarks=res.faceLandmarks[0];
+  const span=Math.hypot((landmarks[33].x-landmarks[263].x)*camera.aspect,landmarks[33].y-landmarks[263].y);
+  const lipGap=Math.hypot((landmarks[13].x-landmarks[14].x)*camera.aspect,landmarks[13].y-landmarks[14].y);
+  const opening=clamp((lipGap/Math.max(span,0.001)-0.015)/0.35,0,1);
+  if(landmarks.length>=478 && mats.eyes) {
+    const gaze=[];
+    for(const [outer,inner,iris,upper,lower] of [[362,263,473,386,374],[33,133,468,159,145]]) {
+      const a=landmarks[outer],b=landmarks[inner],c=landmarks[iris];
+      const dx=(b.x-a.x)*camera.aspect,dy=b.y-a.y, width=Math.max(1e-6,dx*dx+dy*dy);
+      const x=(c.x-(a.x+b.x)/2)*camera.aspect,y=c.y-(landmarks[upper].y+landmarks[lower].y)/2;
+      gaze.push(clamp((x*dx+y*dy)/width,-0.22,0.22)*19,clamp((x*dy-y*dx)/width,-0.16,0.16)*17);
+    }
+    mats.eyes.solid.uniforms.uGaze.value.lerp(_gaze.fromArray(gaze),fresh?1:smoothAlpha(dt,5));
+  }
+  pose.jaw = jawFilter.next(cats ? j*0.82+opening*0.18 : opening,now);
   pose.has = true; pose.seen = now; pose.t = now; pose.lm = res.faceLandmarks[0];
 }
 
 // Rigid anchors avoid mouth expressions affecting the overall fit.
-const FACE_ANCHORS = [[33,-4.445859,2.663991,3.173422],[263,4.445859,2.663991,3.173422],[1,0,-1.126865,7.475604],[168,0,3.271027,5.236015]];
+const FACE_ANCHORS = [[33, -4.445859, 2.663991, 3.173422], [263, 4.445859, 2.663991, 3.173422], [133, -1.856432, 2.585245, 3.757904], [362, 1.856432, 2.585245, 3.757904], [168, 0.0, 3.271027, 5.236015], [6, 0.0, 2.473255, 5.788627], [1, 0.0, -1.126865, 7.475604], [127, -7.743095, 2.364999, -2.005167], [356, 7.743095, 2.364999, -2.005167], [234, -7.664182, 0.673132, -2.435867], [454, 7.664182, 0.673132, -2.435867]];
 const alignmentFilters = [new AdaptiveFilter(3,0.2),new AdaptiveFilter(3,8),new AdaptiveFilter(3,8)];
 const correction = new THREE.Matrix4();
 function alignToLandmarks(matrix) {
@@ -397,10 +483,18 @@ function alignToLandmarks(matrix) {
     const p = new THREE.Vector3(x,y,z).applyMatrix4(matrix).project(camera);
     return {x:p.x,y:p.y,tx:pose.lm[i].x*2-1,ty:1-pose.lm[i].y*2};
   });
-  const average = key => projected.reduce((sum,p)=>sum+p[key],0)/projected.length;
+  const residuals = projected.map(p=>Math.hypot((p.x-p.tx)*camera.aspect,p.y-p.ty));
+  const median = [...residuals].sort((a,b)=>a-b)[residuals.length>>1];
+  const weights = residuals.map(error=>Math.min(1,(median+0.004)/Math.max(0.001,error)));
+  const total = weights.reduce((a,b)=>a+b,0);
+  const average = key => projected.reduce((sum,p,i)=>sum+weights[i]*p[key],0)/total;
   const cx=average('x'),cy=average('y'),tx=average('tx'),ty=average('ty');
   let num=0,den=0;
-  for(const p of projected) { num+=(p.x-cx)*(p.tx-tx)+(p.y-cy)*(p.ty-ty); den+=(p.x-cx)**2+(p.y-cy)**2; }
+  projected.forEach((p,i)=>{
+    const x=(p.x-cx)*camera.aspect,y=p.y-cy;
+    num+=weights[i]*(x*(p.tx-tx)*camera.aspect+y*(p.ty-ty));
+    den+=weights[i]*(x*x+y*y);
+  });
   const scale=alignmentFilters[0].next(clamp(num/Math.max(den,1e-6),0.8,1.25),pose.t);
   const dx=alignmentFilters[1].next(clamp(tx-scale*cx,-0.25,0.25),pose.t);
   const dy=alignmentFilters[2].next(clamp(ty-scale*cy,-0.25,0.25),pose.t);
@@ -697,7 +791,7 @@ function updateLens() {
   if (!found && pose.has) { tu = headUV[0]; tv = headUV[1]; found = true; }
   if (found) {
     if (!lens.init) { lens.u = tu; lens.v = tv; lens.init = true; }
-    else { lens.u += (tu - lens.u) * 0.3; lens.v += (tv - lens.v) * 0.3; }
+    else { lens.u = tu; lens.v = tv; } // The target already follows the filtered pose on this frame.
   }
   const rCss = S.lens * 0.95 * Math.min(F.sw, F.sh) * 0.5 * 1.25;
   const k = F.pxW / F.w;
@@ -972,7 +1066,7 @@ initControls();
 layout();
 loadPromise = (async () => {
   try {
-    await Promise.all([loadAnatomy(), loadTrackers()]);
+    await Promise.all([loadAnatomy(), loadHandAtlas(), loadTrackers()]);
     ready = true;
     if (src.kind === 'none') startMsg('Listo.');
   } catch (e) {

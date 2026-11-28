@@ -55,3 +55,5 @@ Documentación de los modelos: [Face Landmarker](https://ai.google.dev/edge/medi
 - three.js: MIT.
 
 No es una herramienta médica: muestra dónde suelen estar las estructuras, no es un escaneo de la persona.
+
+Los 27 huesos de la mano proceden de BodyParts3D 4.3, © The Database Center for Life Science, bajo [CC BY-SA 2.1 Japón](https://creativecommons.org/licenses/by-sa/2.1/jp/). La adaptación en `assets/hand-atlas.json` conserva esa licencia. Las mallas se normalizaron en ejes de articulación para seguir los dedos y se reflejan para la mano contraria. Cada campo `id` identifica la malla FJ de [la colección de origen](https://github.com/olivercase/body_parts_3d_api/tree/fd527e6f4daf732fd814314d9257df5877b844bc/meshes).
