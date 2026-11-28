@@ -4,6 +4,7 @@
 
 import * as THREE from './lib/three.module.min.js';
 import { AdaptiveFilter, smoothAlpha, matchHands } from './tracking.js?v=atlas2';
+import { setupRecording, wrapLegend } from './recording.js';
 import { BodyOverlay } from './body.js';
 import { FaceLandmarker, HandLandmarker, PoseLandmarker } from './lib/vision_bundle.mjs';
 
@@ -552,6 +553,7 @@ new ResizeObserver(layout).observe(stage);
 video.addEventListener('resize', () => { if (src.kind === 'camera' || src.kind === 'video') { src.w = video.videoWidth || src.w; src.h = video.videoHeight || src.h; layout(); } });
 
 function stopSource() {
+  recording.stop();
   if (src.stream) { src.stream.getTracks().forEach((t) => t.stop()); src.stream = null; }
   video.pause(); video.srcObject = null;
   if (video.src) { try { URL.revokeObjectURL(video.src); } catch (e) { /* ignore */ } video.removeAttribute('src'); video.load(); }
@@ -826,7 +828,15 @@ function render() {
 
 /* ---- HUD: lens ring, labels, tracking data (drawn un-mirrored so text reads normally) ---- */
 
+let legendNames=null;
+let telemetry=[];
 function placeColumn(items, x, align, minY, maxY) {
+  if(legendNames) {
+    for(const item of items) {
+      if(item.x>=0 && item.x<=F.sw && item.y>=0 && item.y<=F.sh)legendNames.add(item.name);
+    }
+    return;
+  }
   if (!items.length) return;
   items.sort((p, q) => p.y - q.y);
   const gap = 19;
@@ -845,7 +855,9 @@ function placeColumn(items, x, align, minY, maxY) {
   }
 }
 
-function drawHud() {
+function drawHud(vertical) {
+  legendNames = vertical ? new Set() : null;
+  telemetry = [];
   const dpr = F.dpr;
   hctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   hctx.clearRect(0, 0, F.sw, F.sh);
@@ -897,11 +909,11 @@ function drawHud() {
   }
 
   if (S.tracking) {
-    if (pose.lm) {
+    if (!vertical && pose.lm) {
       hctx.fillStyle = 'rgba(120,220,255,0.75)';
       for (let i = 0; i < pose.lm.length; i++) { uvToStage(pose.lm[i].x, pose.lm[i].y, _st); hctx.fillRect(_st[0] - 0.6, _st[1] - 0.6, 1.3, 1.3); }
     }
-    if (lastHands) {
+    if (!vertical && lastHands) {
       hctx.strokeStyle = 'rgba(160,255,190,0.8)'; hctx.fillStyle = 'rgba(160,255,190,0.95)'; hctx.lineWidth = 1;
       for (const lm of lastHands.landmarks) {
         hctx.beginPath();
@@ -918,6 +930,8 @@ function drawHud() {
       pose.has ? `giro ${deg(e.y).toFixed(0)}°  inclinación ${deg(e.x).toFixed(0)}°  rotación ${deg(e.z).toFixed(0)}°  mandíbula ${(pose.jaw * 100).toFixed(0)}%` : '',
       `manos ${handSlots.filter((h) => h.has).length}`,
     ].filter(Boolean);
+    telemetry = lines;
+    if(vertical)return;
     hctx.font = '11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
     hctx.textAlign = 'left';
     const w = Math.max(...lines.map((l) => hctx.measureText(l).width)) + 16, h = lines.length * 15 + 10;
@@ -927,6 +941,74 @@ function drawHud() {
   }
 }
 
+const recordButton=$('record-button');
+const recordStatus=$('record-status');
+const recording=setupRecording({
+  button:recordButton,format:$('clip-format'),status:recordStatus,
+  download:$('download-clip'),preview:$('record-preview'),draw:drawRecording
+});
+const portraitScreen=matchMedia('(orientation: portrait)');
+function portraitHud() {
+  return portraitScreen.matches || recording.orientation()==='portrait';
+}
+function refreshLegend(vertical) {
+  const panel=$('vertical-info');
+  panel.hidden = !vertical || (!S.labels && !S.tracking);
+  if(panel.hidden)return;
+  $('vertical-label-title').hidden=!S.labels;
+  $('vertical-stat-title').hidden=!S.tracking;
+  const names=S.labels ? [...legendNames].join(' · ') || 'Buscando estructuras…' : '';
+  const data=S.tracking ? telemetry.join('\n') : '';
+  if($('vertical-labels').textContent!==names)$('vertical-labels').textContent=names;
+  if($('vertical-stats').textContent!==data)$('vertical-stats').textContent=data;
+}
+
+function drawRecording(ctx,portrait,initial=false) {
+  // Read WebGL immediately after rendering: its default drawing buffer is transient.
+  // The initial button press occurs between animation frames.
+  if(initial)render();
+  const liveVertical=portraitHud();
+  if(initial || portrait!==liveVertical)drawHud(portrait);
+  const width=ctx.canvas.width,height=ctx.canvas.height;
+  ctx.fillStyle='#080d13';ctx.fillRect(0,0,width,height);
+  const blocks=[];
+  if(portrait) {
+    if(S.labels && legendNames.size) blocks.push(['Anatomía visible',[...legendNames].join(' · ')]);
+    if(S.tracking) blocks.push(['Seguimiento',telemetry.join('   ·   ')]);
+  }
+  ctx.font='20px system-ui, sans-serif';
+  const captions=blocks.map(([title,value])=>({title,lines:wrapLegend(ctx,value,width-48)}));
+  const footer=captions.length ? 16+captions.reduce((sum,b)=>sum+38+b.lines.length*27,0) : 0;
+  const left=portrait?Math.max(0,F.left):0,top=portrait?Math.max(0,F.top):0;
+  const right=portrait?Math.min(F.sw,F.left+F.w):F.sw,bottom=portrait?Math.min(F.sh,F.top+F.h):F.sh;
+  const scale=Math.min(width/(right-left),(height-footer)/(bottom-top));
+  ctx.save();
+  ctx.translate((width-(right-left)*scale)/2,(height-footer-(bottom-top)*scale)/2);
+  ctx.scale(scale,scale);
+  ctx.translate(-left,-top);
+  ctx.beginPath();ctx.rect(left,top,right-left,bottom-top);ctx.clip();
+  ctx.save();
+  ctx.translate(F.left+(src.mirrored?F.w:0),F.top);
+  if(src.mirrored)ctx.scale(-1,1);
+  const background=src.kind==='still'||still.style.display==='block'?still:video;
+  ctx.drawImage(background,0,0,F.w,F.h);
+  if(S.view==='body' && S.look==='xray') {
+    ctx.fillStyle='rgba(0,0,0,0.42)';ctx.fillRect(0,0,F.w,F.h);
+  }
+  ctx.drawImage(renderer.domElement,0,0,F.w,F.h);
+  ctx.restore();
+  ctx.drawImage(hud,0,0,F.sw,F.sh);
+  ctx.restore();
+  let y=height-footer+28;
+  for(const block of captions) {
+    ctx.fillStyle='#a9d1ec';ctx.font='600 20px system-ui, sans-serif';
+    ctx.fillText(block.title,24,y);y+=28;
+    ctx.fillStyle='#eef3f8';ctx.font='20px system-ui, sans-serif';
+    for(const line of block.lines){ctx.fillText(line,24,y);y+=27;}
+    y+=10;
+  }
+  if(portrait!==liveVertical)drawHud(liveVertical);
+}
 let noteTimer = 0;
 function updateNote(now) {
   const el = $('note');
@@ -953,7 +1035,12 @@ function tick(now) {
   bodyOverlay.apply(S,mats,head.matrix,META,pose,src.kind==='still'?bodyOverlay.seen:now);
   updateLens();
   render();
-  drawHud();
+  const vertical=portraitHud();
+  drawHud(vertical);
+  refreshLegend(vertical);
+  recording.enable();
+  if(recordStatus.textContent.startsWith('Activa la cámara'))recordStatus.textContent='Video sin audio.';
+  recording.frame(now);
   updateNote(now);
 }
 

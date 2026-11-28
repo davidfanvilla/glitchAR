@@ -107,6 +107,16 @@ select{background:#0c141e;border:1px solid var(--panel-edge);border-radius:8px;p
   #stage{flex:1 1 0}
   #panels{flex:0 0 46%;grid-template-columns:1fr}
 }
+#record-controls{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+#record-controls select{flex:1;min-width:125px}
+#record-button{min-width:98px}
+#record-button::before{content:"";display:inline-block;width:10px;height:10px;background:#c83448;border-radius:50%;margin-right:7px}
+#record-button.active::before{border-radius:2px}
+#record-preview{max-height:200px;width:100%;background:#000}
+#download-clip{color:var(--accent)}
+#vertical-info{line-height:1.5}
+#vertical-stats{white-space:pre-line;font-variant-numeric:tabular-nums}
+#vertical-info[hidden],#vertical-info p:empty,#record-status:empty{display:none}
 </style>
 </head>
 <body>
@@ -142,6 +152,21 @@ select{background:#0c141e;border:1px solid var(--panel-edge);border-radius:8px;p
 
   <section id="panels" aria-label="Controles">
     <div class="col">
+      <div class="panel">
+        <h2>Grabación</h2>
+        <div id="record-controls">
+          <button id="record-button" class="btn" disabled>Grabar</button>
+          <label for="clip-format">Formato</label>
+          <select id="clip-format"><option value="auto">Según la pantalla</option><option value="landscape">Horizontal · 16:9</option><option value="portrait">Vertical · 9:16</option></select>
+        </div>
+        <p class="tip" id="record-status" role="status">Activa la cámara o abre un archivo para grabar sin audio.</p>
+        <video id="record-preview" controls playsinline hidden></video>
+        <a id="download-clip" hidden>Guardar video</a>
+      </div>
+      <section id="vertical-info" class="panel" aria-label="Información de la imagen" hidden>
+        <h2 id="vertical-label-title">Anatomía visible</h2><p class="tip" id="vertical-labels"></p>
+        <h2 id="vertical-stat-title">Seguimiento</h2><p class="tip" id="vertical-stats"></p>
+      </section>
       <div class="panel">
         <h2>Vista</h2>
         <div class="seg" role="group" aria-label="Zona de seguimiento">
@@ -218,6 +243,6 @@ select{background:#0c141e;border:1px solid var(--panel-edge);border-radius:8px;p
     </div>
   </section>
 </div>
-<script type="module" src="./app.js?v=atlas2"></script>
+<script type="module" src="./app.js?v=grabar1"></script>
 </body>
 </html>
