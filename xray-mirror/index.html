@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="es">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -7,7 +7,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<title>X-ray Mirror</title>
+<title>Espejo de rayos X</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230a0f15'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%23a9d1ec' stroke-width='2'/%3E%3C/svg%3E">
 <style>
 /* Layout idea: camera stage on top (or left on wide screens), instrument panels below in two columns. */
@@ -26,7 +26,7 @@
   --radius:14px;
 }
 *{box-sizing:border-box}
-html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:14px;line-height:1.35;-webkit-text-size-adjust:100%}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.35;-webkit-text-size-adjust:100%}
 body{overflow:hidden}
 button,select,input{font:inherit;color:inherit}
 #app{height:100%;display:flex;flex-direction:column}
@@ -111,7 +111,7 @@ select{background:#0c141e;border:1px solid var(--panel-edge);border-radius:8px;p
 </head>
 <body>
 <div id="app">
-  <section id="stage" aria-label="Camera view">
+  <section id="stage" aria-label="Vista de la cámara">
     <div id="frame" class="mirror">
       <video id="video" playsinline muted autoplay></video>
       <canvas id="still"></canvas>
@@ -119,10 +119,10 @@ select{background:#0c141e;border:1px solid var(--panel-edge);border-radius:8px;p
     </div>
     <canvas id="hud"></canvas>
     <div id="stage-tools">
-      <button class="tool" id="btn-flip" title="Switch camera" aria-label="Switch camera" hidden>
+      <button class="tool" id="btn-flip" title="Cambiar cámara" aria-label="Cambiar cámara" hidden>
         <svg viewBox="0 0 24 24"><path d="M4 8h3l1.5-2h7L17 8h3v11H4z"/><path d="M9.5 12.5a3 3 0 0 1 5-1.2M14.5 14.5a3 3 0 0 1-5 1.2"/><path d="M14.6 9.6v1.8h-1.8M9.4 17.4v-1.8h1.8"/></svg>
       </button>
-      <button class="tool" id="btn-file" title="Use a photo or video" aria-label="Use a photo or video" hidden>
+      <button class="tool" id="btn-file" title="Usar una foto o un video" aria-label="Usar una foto o un video" hidden>
         <svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="14" rx="2"/><path d="M3.5 16l4.5-4.5 3.5 3.5 3-3 6 6"/><circle cx="9" cy="9.5" r="1.3"/></svg>
       </button>
     </div>
@@ -130,84 +130,94 @@ select{background:#0c141e;border:1px solid var(--panel-edge);border-radius:8px;p
     <div id="start">
       <div class="start-card">
         <div class="ring" aria-hidden="true"></div>
-        <h1>X-ray Mirror</h1>
-        <p>Look into the camera and see a skull, brain and facial muscles pinned to your own head. Raise a hand to see its bones.</p>
-        <button class="btn" id="btn-start">Start camera</button>
-        <button class="btn-ghost" id="btn-start-file">Use a photo or video instead</button>
-        <div id="start-msg" role="status">Loading anatomy and tracking models…</div>
+        <h1>Espejo de rayos X</h1>
+        <p>Explora tu cráneo, cerebro y músculos en movimiento. Sigue también el cuello o activa la vista de cuerpo completo.</p>
+        <button class="btn" id="btn-start">Activar cámara</button>
+        <button class="btn-ghost" id="btn-start-file">Usar una foto o un video</button>
+        <div id="start-msg" role="status">Cargando anatomía y seguimiento…</div>
       </div>
     </div>
     <input type="file" id="file" accept="image/*,video/*" hidden>
   </section>
 
-  <section id="panels" aria-label="Controls">
+  <section id="panels" aria-label="Controles">
     <div class="col">
       <div class="panel">
-        <h2>Layers</h2>
+        <h2>Vista</h2>
+        <div class="seg" role="group" aria-label="Zona de seguimiento">
+          <button id="view-head" aria-pressed="true">Cara y cuello</button>
+          <button id="view-body" aria-pressed="false">Cuerpo completo</button>
+        </div>
+        <p class="tip" id="view-tip">Mantén visibles la cara y los hombros para seguir el cuello.</p>
+        <p class="tip" id="body-status" role="status" aria-live="polite"></p>
+        <button class="link" id="retry-body" hidden>Reintentar seguimiento corporal</button>
+        <h2>Capas</h2>
         <div class="chips">
-          <button class="chip" data-preset="skull">Skull</button>
-          <button class="chip" data-preset="brain">Brain</button>
-          <button class="chip" data-preset="muscles">Muscles</button>
-          <button class="chip" data-preset="everything">Everything</button>
+          <button class="chip" data-preset="skull">Cráneo</button>
+          <button class="chip" data-preset="brain">Cerebro</button>
+          <button class="chip" data-preset="muscles">Músculos</button>
+          <button class="chip" data-preset="everything">Todo</button>
         </div>
         <div class="checks">
-          <label class="check"><input type="checkbox" id="l-skull"><span class="dot" style="background:var(--c-skull)"></span>Skull</label>
-          <label class="check"><input type="checkbox" id="l-brain"><span class="dot" style="background:var(--c-brain)"></span>Brain</label>
-          <label class="check"><input type="checkbox" id="l-muscles"><span class="dot" style="background:var(--c-muscles)"></span>Muscles</label>
-          <label class="check"><input type="checkbox" id="l-eyes"><span class="dot" style="background:var(--c-eyes)"></span>Eyes</label>
-          <label class="check"><input type="checkbox" id="l-outline"><span class="dot" style="background:var(--c-outline)"></span>Head outline</label>
-          <label class="check"><input type="checkbox" id="l-hands"><span class="dot" style="background:var(--c-hands)"></span>Hand bones</label>
+          <label class="check"><input type="checkbox" id="l-skull"><span class="dot" style="background:var(--c-skull)"></span>Cráneo</label>
+          <label class="check"><input type="checkbox" id="l-brain"><span class="dot" style="background:var(--c-brain)"></span>Cerebro</label>
+          <label class="check"><input type="checkbox" id="l-muscles"><span class="dot" style="background:var(--c-muscles)"></span>Músculos</label>
+          <label class="check"><input type="checkbox" id="l-eyes"><span class="dot" style="background:var(--c-eyes)"></span>Ojos</label>
+          <label class="check"><input type="checkbox" id="l-outline"><span class="dot" style="background:var(--c-outline)"></span>Contorno de la cabeza</label>
+          <label class="check"><input type="checkbox" id="l-hands"><span class="dot" style="background:var(--c-hands)"></span>Huesos de las manos</label>
         </div>
-        <label class="check"><input type="checkbox" id="labels">Show labels</label>
+        <label class="check"><input type="checkbox" id="l-neck">Cuello y cervicales</label>
+        <label class="check"><input type="checkbox" id="labels">Mostrar nombres</label>
       </div>
 
       <div class="panel">
-        <h2>Look</h2>
-        <div class="seg" role="group" aria-label="Look">
-          <button id="look-xray" aria-pressed="true">X-ray</button>
-          <button id="look-solid" aria-pressed="false">Solid</button>
+        <h2>Apariencia</h2>
+        <div class="seg" role="group" aria-label="Apariencia">
+          <button id="look-xray" aria-pressed="true">Rayos X</button>
+          <button id="look-solid" aria-pressed="false">Sólido</button>
         </div>
-        <div class="row"><label for="brightness">Brightness</label><input type="range" id="brightness" min="0" max="1" step="0.01"></div>
+        <div class="row"><label for="brightness">Brillo</label><input type="range" id="brightness" min="0" max="1" step="0.01"></div>
       </div>
 
       <div class="panel">
-        <h2>Mixed reality</h2>
-        <div class="row"><label for="through">Real me showing through</label><input type="range" id="through" min="0" max="1" step="0.01"></div>
-        <div class="row"><label for="feather">Edge feather <output id="o-feather"></output></label><input type="range" id="feather" min="0" max="0.6" step="0.01"></div>
-        <div class="row"><label for="reveal">Reveal</label>
+        <h2>Realidad mixta</h2>
+        <div class="row"><label for="through">Transparencia sobre mi imagen</label><input type="range" id="through" min="0" max="1" step="0.01"></div>
+        <div class="row"><label for="feather">Suavidad de los bordes <output id="o-feather"></output></label><input type="range" id="feather" min="0" max="0.6" step="0.01"></div>
+        <div class="row"><label for="reveal">Área visible</label>
           <select id="reveal">
-            <option value="lens-hand">X-ray lens (follows your hand)</option>
-            <option value="lens-head">X-ray lens (follows your head)</option>
-            <option value="half">Half of my face</option>
-            <option value="all">Everything, no lens</option>
+            <option value="lens-hand">Lente de rayos X (sigue tu mano)</option>
+            <option value="lens-head">Lente de rayos X (sigue tu cabeza)</option>
+            <option value="half">Mitad de mi cara</option>
+            <option value="all">Todo, sin lente</option>
           </select>
         </div>
-        <div class="row"><label for="lens">Lens size</label><input type="range" id="lens" min="0.12" max="1" step="0.01"></div>
+        <div class="row"><label for="lens">Tamaño de la lente</label><input type="range" id="lens" min="0.12" max="1" step="0.01"></div>
       </div>
     </div>
 
     <div class="col">
       <div class="panel">
-        <label class="check"><input type="checkbox" id="tracking">Show tracking data</label>
+        <label class="check"><input type="checkbox" id="tracking">Mostrar datos de seguimiento</label>
       </div>
 
       <div class="panel">
-        <h2>Fit to my head</h2>
-        <div class="row"><label for="f-size">Overall size <output id="o-size"></output></label><input type="range" id="f-size" min="0.7" max="1.4" step="0.005"></div>
-        <div class="row"><label for="f-width">Width <output id="o-width"></output></label><input type="range" id="f-width" min="0.8" max="1.2" step="0.005"></div>
-        <div class="row"><label for="f-height">Height <output id="o-height"></output></label><input type="range" id="f-height" min="0.8" max="1.2" step="0.005"></div>
-        <div class="row"><label for="f-depth">Depth <output id="o-depth"></output></label><input type="range" id="f-depth" min="0.8" max="1.2" step="0.005"></div>
-        <div class="row"><label for="f-x">Left / right <output id="o-x"></output></label><input type="range" id="f-x" min="-4" max="4" step="0.1"></div>
-        <div class="row"><label for="f-y">Up / down <output id="o-y"></output></label><input type="range" id="f-y" min="-4" max="4" step="0.1"></div>
-        <div class="row"><label for="f-z">Forward / back <output id="o-z"></output></label><input type="range" id="f-z" min="-4" max="4" step="0.1"></div>
-        <button class="link" id="reset-fit">Reset fit</button>
-        <p class="tip">Tip: pick the Solid look and set “Real me showing through” to about half, then line the skull up with your face.</p>
+        <h2>Ajustar a mi cabeza</h2>
+        <label class="check"><input type="checkbox" id="auto-fit">Alineación automática del rostro</label>
+        <div class="row"><label for="f-size">Tamaño general <output id="o-size"></output></label><input type="range" id="f-size" min="0.7" max="1.4" step="0.005"></div>
+        <div class="row"><label for="f-width">Ancho <output id="o-width"></output></label><input type="range" id="f-width" min="0.8" max="1.2" step="0.005"></div>
+        <div class="row"><label for="f-height">Alto <output id="o-height"></output></label><input type="range" id="f-height" min="0.8" max="1.2" step="0.005"></div>
+        <div class="row"><label for="f-depth">Profundidad <output id="o-depth"></output></label><input type="range" id="f-depth" min="0.8" max="1.2" step="0.005"></div>
+        <div class="row"><label for="f-x">Izquierda / derecha <output id="o-x"></output></label><input type="range" id="f-x" min="-4" max="4" step="0.1"></div>
+        <div class="row"><label for="f-y">Arriba / abajo <output id="o-y"></output></label><input type="range" id="f-y" min="-4" max="4" step="0.1"></div>
+        <div class="row"><label for="f-z">Adelante / atrás <output id="o-z"></output></label><input type="range" id="f-z" min="-4" max="4" step="0.1"></div>
+        <button class="link" id="reset-fit">Restablecer ajuste</button>
+        <p class="tip">Consejo: elige Sólido y ajusta la transparencia a la mitad para alinear el cráneo con tu cara.</p>
       </div>
 
-      <p class="fine">The anatomy is a real 3D dataset of one adult, scaled and pinned to your head. It shows where structures typically sit. It is not a scan of you and not a medical tool. Video is processed on this device and never uploaded.<br><br>Anatomy: BodyParts3D, © The Database Center for Life Science, licensed under CC Attribution-Share Alike 2.1 Japan. Tracking: MediaPipe.</p>
+      <p class="fine">La cabeza utiliza anatomía 3D de un adulto, adaptada a tu rostro. El cuello y el cuerpo son una representación aproximada guiada por tu postura. No es un escaneo ni una herramienta médica. Las imágenes se procesan en tu dispositivo y no se suben.<br><br>Anatomía: BodyParts3D, © The Database Center for Life Science, licencia CC Atribución-CompartirIgual 2.1 Japón. Seguimiento: MediaPipe.</p>
     </div>
   </section>
 </div>
-<script type="module" src="./app.js"></script>
+<script type="module" src="./app.js?v=20261128"></script>
 </body>
 </html>
